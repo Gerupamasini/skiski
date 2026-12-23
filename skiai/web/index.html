@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>スキー検定AI</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <header><h1>スキー検定AI</h1><p>動作解析（採点は学習データが集まり、検証に通るまで表示しません）</p></header>
@@ -13,7 +13,7 @@
     <label class="drop" id="drop">動画を選ぶ、またはここにドロップ<small>複数可。MP4、MOVなど</small>
       <input type="file" id="files" accept="video/*,.mts,.mkv" multiple></label>
     <p id="msg" role="status"></p>
-    <input id="search" type="search" placeholder="名前、会場、種目で検索" aria-label="検索">
+    <input id="search" type="search" placeholder="名前、会場、検定会で検索" aria-label="検索">
     <ul id="list"></ul>
   </aside>
   <section id="detail" hidden>
@@ -30,8 +30,8 @@
     </div>
     <input id="seek" type="range" min="0" value="0" aria-label="再生位置">
     <div class="runhead"><h2>滑走の一覧</h2><span id="summary"></span><button id="whole" type="button">動画全体を見る</button></div>
-    <div class="runs"><table><thead><tr><th>滑走</th><th>時間</th><th>区分</th><th>種目</th><th>得点</th><th>検定員1</th><th>検定員2</th><th>検定員3</th><th>滑走者ID</th><th>メモ</th></tr></thead><tbody id="runs"></tbody></table></div>
-    <p class="hint">入力はその場で保存されます。学習に使うのは区分が「受験者」の滑走だけです。前走、同じ滑りの再掲、滑走以外は区分で分けてください。同じ人が複数回滑っている場合は、滑走者IDを同じにしてください（例: ビブ4）。</p>
+    <div class="runs"><table><thead><tr><th>滑走</th><th>時間</th><th></th><th>区分</th><th>検定</th><th>種目</th><th>得点</th><th>検定員1</th><th>検定員2</th><th>検定員3</th><th>滑走者ID</th><th>メモ</th></tr></thead><tbody id="runs"></tbody></table></div>
+    <p class="hint">入力はその場で保存されます。「↑同じ」は、区分、検定、種目を一つ上の滑走からまとめて写します（得点と滑走者IDは写しません）。学習に使うのは区分が「受験者」の滑走だけです。前走、同じ滑りの再掲、滑走以外は区分で分けてください。同じ人が複数回滑っている場合は、滑走者IDを同じにしてください（例: ビブ4）。</p>
     <div id="metrics"></div>
     <canvas id="chart" height="150" aria-label="内傾角の推移"></canvas>
     <p class="hint">角度はすべて画面上の見かけの値で、実際の3次元の角度ではありません。骨格の信頼度が低いコマは「—」です。違う人が選ばれたときは「検出した人物」を表示し、正しい人の枠をクリックします。滑走が一覧に足りないときは「動画全体を見る」で枠をクリックすると追加できます。</p>
@@ -40,6 +40,6 @@
   </section>
   <section id="empty"><p>左から動画を登録すると、滑走者の追跡と骨格解析が始まります。採点用には、コース下部から滑走全体を1カットで撮った60fpsの動画が最適です。</p></section>
 </main>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=2"></script>
 </body>
 </html>

@@ -92,7 +92,7 @@ def test_metrics_known_pose_and_missing():
 
 
 def test_clean_keeps_unknown_as_null_and_rejects_bad_values():
-    assert db.clean({"venue": " ", "exam": "クラウン"}) == {"venue": None, "exam": "クラウン"}
+    assert db.clean({"venue": " ", "rights": "自分で撮影"}) == {"venue": None, "rights": "自分で撮影"}
     assert db.clean({"score": "75", "skier": " ", "event": "大回り"}, db.RUN_FIELDS) == {"score": 75, "skier": None, "event": "大回り"}
     for bad in ({"score": "abc"}, {"score": 101}, {"event": "中回り"}, {"kind": "見学"}, {"status": "done"}, {"note": 3}):
         with pytest.raises(ValueError):

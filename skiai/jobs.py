@@ -54,6 +54,8 @@ def sync_runs(vid: int, tracks: list, old: list):
         for n in new:
             if n["track_id"] == v.get("track_id"):
                 n.update(legacy)
+            elif "exam" in legacy:  # 検定種別は動画全体の値だったので、全員に移す
+                n["exam"] = legacy["exam"]
     db.save_runs(vid, rows + new, drop)
 
 

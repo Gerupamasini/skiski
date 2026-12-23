@@ -14,11 +14,11 @@ RIGHTS = ("自分で撮影", "権利者の許諾あり", "CCライセンス")
 KINDS = ("受験者", "前走", "再掲", "対象外")
 
 FIELDS = {  # 動画全体に共通の編集項目: 型
-    "exam": str, "venue": str, "session": str, "date": str, "slope": str, "snow": str, "view": str,
+    "venue": str, "session": str, "date": str, "slope": str, "snow": str, "view": str,
     "source": str, "rights": str, "note": str,
 }
 RUN_FIELDS = {  # 滑走ごとの編集項目: 型
-    "kind": str, "event": str, "score": int, "judge1": int, "judge2": int, "judge3": int, "skier": str, "note": str,
+    "kind": str, "exam": str, "event": str, "score": int, "judge1": int, "judge2": int, "judge3": int, "skier": str, "note": str,
 }
 _CHOICES = {"event": EVENTS, "exam": EXAMS, "view": VIEWS, "rights": RIGHTS, "kind": KINDS}
 
@@ -48,6 +48,13 @@ _SELECT = """SELECT v.*, (SELECT COUNT(*) FROM runs r WHERE r.video_id=v.id) AS 
    AND r.event IS NOT NULL AND r.score IS NOT NULL) AS ready FROM videos v"""
 
 
+def _upgrade(c):
+    """検定種別を動画ごとに持っていた旧版のDBを、滑走ごとに持つ形へ移す。"""
+    if "exam" not in {r["name"] for r in c.execute("PRAGMA table_info(runs)")}:
+        c.execute("ALTER TABLE runs ADD COLUMN exam TEXT")
+        c.execute("UPDATE runs SET exam=(SELECT exam FROM videos v WHERE v.id=runs.video_id)")
+
+
 @contextmanager
 def connect():
     config.DATA.mkdir(parents=True, exist_ok=True)
@@ -57,6 +64,7 @@ def connect():
         with c:
             c.execute(_SQL)
             c.execute(_SQL_RUNS)
+            _upgrade(c)
             yield c
     finally:
         c.close()

@@ -1,9 +1,10 @@
 const $ = s => document.querySelector(s);
 const video = $('#video'), canvas = $('#canvas'), chart = $('#chart');
 const LABELS = {lean: '内傾（左右の傾き）', knee_left: '左膝', knee_right: '右膝', shoulder_tilt: '肩ラインの傾き', hip_tilt: '腰ラインの傾き'};
-const RUN_FIELDS = [['kind', '区分', 'kinds'], ['event', '種目', 'events'], ['score', '得点', 'n'], ['judge1', '検定員1', 'n'], ['judge2', '検定員2', 'n'], ['judge3', '検定員3', 'n'],
+const RUN_FIELDS = [['kind', '区分', 'kinds'], ['exam', '検定', 'exams'], ['event', '種目', 'events'], ['score', '得点', 'n'], ['judge1', '検定員1', 'n'], ['judge2', '検定員2', 'n'], ['judge3', '検定員3', 'n'],
   ['skier', '滑走者ID'], ['note', 'メモ']];
-const FIELDS = [['exam', '検定種別', 'exams'], ['venue', '会場'], ['session', '検定会名'], ['date', '開催日', 'date'], ['slope', '斜度'], ['snow', '雪質'],
+const COPY = ['kind', 'exam', 'event']; // 「上と同じ」で写す項目。得点と滑走者IDは人ごとに違うため写さない
+const FIELDS = [['venue', '会場'], ['session', '検定会名'], ['date', '開催日', 'date'], ['slope', '斜度'], ['snow', '雪質'],
   ['view', '撮影方法', 'views'], ['rights', '学習に使える根拠', 'rights'], ['source', '出典（URLなど）'], ['note', 'メモ']];
 // frameは常に動画全体でのコマ番号。runがnullのときは動画全体を表示する
 let meta, videos = [], current = null, runs = [], tracks = [], run = null, pose = null, frame = 0;
@@ -32,9 +33,9 @@ async function upload(files) {
 
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
-  $('#list').replaceChildren(...videos.filter(v => !q || ['name', 'venue', 'exam', 'session'].some(k => (v[k] || '').toLowerCase().includes(q))).map(v => {
+  $('#list').replaceChildren(...videos.filter(v => !q || ['name', 'venue', 'session'].some(k => (v[k] || '').toLowerCase().includes(q))).map(v => {
     const b = el('button'); b.append(el('div', v.name));
-    if (v.status === 'done') b.append(el('small', `${v.exam || '検定情報は未入力'}・${v.n_runs}滑走`));
+    if (v.status === 'done') b.append(el('small', `${v.n_runs}滑走`));
     else if (v.status === 'error') b.append(el('small', v.error, 'err'));
     else { const p = el('progress'); p.value = v.progress; b.append(el('small', v.stage || '待機中'), p); }
     b.setAttribute('aria-current', v.id === current?.id);
@@ -96,6 +97,18 @@ function renderRuns() {
     tr.dataset.id = r.id; b.type = 'button'; b.onclick = () => openRun(r).catch(e => say(e.message, true));
     img.src = `/api/runs/${r.id}/thumb?t=${r.track_id}`; img.alt = ''; img.loading = 'lazy'; b.append(img, `${n + 1}`); td(b);
     td(r.track_id == null ? '人物が見つかりません' : `${clock(r.start)}〜${clock(r.end)}`);
+    const up = el('button', '↑同じ'); up.type = 'button'; up.title = '区分、検定、種目に、一つ上の滑走と同じものを入れます';
+    up.setAttribute('aria-label', `滑走${n + 1}の区分、検定、種目を、一つ上と同じにする`);
+    up.onclick = async () => {
+      const v = Object.fromEntries(COPY.filter(k => runs[n - 1][k] != null).map(k => [k, runs[n - 1][k]])); // 空欄は写さず、入力済みの値を消さない
+      if (!Object.keys(v).length) return say(`滑走${n}の区分、検定、種目が未入力です`, true);
+      try {
+        Object.assign(r, await api(`/api/runs/${r.id}`, json('PATCH', v)));
+        for (const k of COPY) tr.querySelector(`[name=${k}]`).value = r[k] ?? '';
+        mark(); say(`滑走${n + 1}に、滑走${n}と同じ内容を入れました`); await refresh();
+      } catch (e) { say(e.message, true); }
+    };
+    td(n ? up : '');
     for (const [k, name, kind] of RUN_FIELDS) {
       const i = control(k, name, kind, r[k]); i.setAttribute('aria-label', `滑走${n + 1}の${name}`);
       i.onchange = async () => {

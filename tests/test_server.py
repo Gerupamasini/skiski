@@ -152,16 +152,16 @@ def test_old_database_is_upgraded(client, clip):
     d = jobs.folder(v["id"])
     with db.connect() as c:
         c.execute("DELETE FROM runs")
-        for k in ("track_id INTEGER", "coverage REAL", "event TEXT", "score INTEGER"):
+        for k in ("track_id INTEGER", "coverage REAL", "event TEXT", "score INTEGER", "exam TEXT"):
             c.execute(f"ALTER TABLE videos ADD COLUMN {k}")
-        c.execute("UPDATE videos SET track_id=1, score=77, event='大回り', note='動画のメモ'")
+        c.execute("UPDATE videos SET track_id=1, score=77, exam='クラウン', event='大回り', note='動画のメモ'")
     (d / "pose.npz").write_bytes(b"old")
     for p in (d / "runs").glob("*"):
         p.unlink()
     jobs.start()  # 起動時の処理
     assert wait(client, v["id"])["n_runs"] == 1
     r = client.get(f"/api/videos/{v['id']}/runs").json()[0]
-    assert (r["track_id"], r["score"], r["event"], r["note"], r["kind"]) == (1, 77, "大回り", None, None)
+    assert (r["track_id"], r["score"], r["event"], r["note"], r["kind"], r["exam"]) == (1, 77, "大回り", None, None, "クラウン")
     assert not (d / "pose.npz").exists()
 
 
@@ -171,6 +171,26 @@ def test_rejects_non_video(client, tmp_path):
     assert send(client, tmp_path / "a.txt").status_code == 400
     assert send(client, tmp_path / "b.mp4").status_code == 400
     assert client.get("/api/videos").json() == []
+
+
+def test_exam_moves_from_video_to_each_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    with db.connect() as c:
+        c.execute("ALTER TABLE videos ADD COLUMN exam TEXT")
+        c.execute("ALTER TABLE runs DROP COLUMN exam")
+        c.execute("INSERT INTO videos(id, name, sha256, exam) VALUES(1,'a','a','クラウン'),(2,'b','b',NULL)")
+        c.execute("INSERT INTO runs(video_id, start, end, score) VALUES(1,0,9,80),(1,10,19,NULL),(2,0,9,NULL)")
+    assert [(r["exam"], r["score"]) for r in db.runs(1)] == [("クラウン", 80), ("クラウン", None)]
+    db.save_runs(1, [{"id": 1, "exam": "テクニカル"}])
+    assert [r["exam"] for r in db.runs(1) + db.runs(2)] == ["テクニカル", "クラウン", None]  # 移行は1回だけ
+
+
+def test_browser_always_checks_for_new_screen(client):
+    for p in ("/", "/app.js?v=2", "/style.css?v=2"):
+        r = client.get(p)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+        r = client.get(p, headers={"If-None-Match": r.headers["etag"]})
+        assert r.status_code == 304 and r.headers["cache-control"] == "no-cache"
 
 
 def test_other_host_is_refused(client):

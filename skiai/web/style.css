@@ -21,6 +21,7 @@ h2{font-size:16px;margin:0}#metrics+canvas+.hint+h2{margin-top:20px}
 .runs table{border-collapse:collapse;width:100%;font-size:14px}.runs th{position:sticky;top:0;z-index:1;background:var(--card);color:var(--sub);font-weight:500;font-size:13px;text-align:left;padding:6px 8px;white-space:nowrap}
 .runs td{border-top:1px solid var(--line);padding:4px 8px;white-space:nowrap}.runs tr[aria-current=true] td{background:color-mix(in srgb,var(--main) 14%,var(--card))}.runs tr.off td{opacity:.55}
 .runs input,.runs select{padding:4px 6px}.runs input[type=number]{width:62px}.runs input[type=text]{width:110px}
+.runs button:not(.pick){padding:4px 8px;font-size:13px}
 .pick{display:flex;align-items:center;gap:8px;padding:3px 8px 3px 3px}.pick img{width:44px;height:44px;border-radius:5px;display:block;background:var(--line)}
 #chart{width:100%;height:150px;background:var(--card);border:1px solid var(--line);border-radius:8px}
 form{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-top:16px}form label{display:grid;font-size:13px;color:var(--sub)}form label>*{color:var(--ink);font-size:15px;width:100%}form .row{grid-column:1/-1;display:flex;gap:10px}.danger{color:var(--bad)}

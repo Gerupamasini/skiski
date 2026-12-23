@@ -244,4 +244,13 @@ def export(rid: int):
     return FileResponse(out, media_type="video/mp4", filename=f"{Path(v['name']).stem}_滑走{no}_骨格.mp4")
 
 
-app.mount("/", StaticFiles(directory=WEB, html=True))
+class WebFiles(StaticFiles):
+    """画面のファイル。更新後にブラウザが古い版を使わないよう、毎回サーバーに確認させる。"""
+
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/", WebFiles(directory=WEB, html=True))

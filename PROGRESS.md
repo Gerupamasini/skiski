@@ -7,7 +7,7 @@
 - Linux（CPUのみ）では登録から再生、保存までを実際のブラウザで確認。Windows（GPU）では登録とMP4出力をAPI経由で、表示、コマ移動、再生をブラウザで確認。
 
 ### Windows＋GPUの確認
-環境: Core i5-14600KF、メモリ32GB、RTX 4060 Ti 8GB（ドライバー610.88）、Windows 11、Python 3.13.3、onnxruntime-gpu 1.32.0（CUDA 13）。テスト15件合格。
+環境: Core i5-14600KF、メモリ32GB、RTX 4060 Ti 8GB（ドライバー610.88）、Windows 11、Python 3.13.3、onnxruntime-gpu 1.32.0（CUDA 13）。テスト17件合格。
 
 | モデル | GPU | CPU | GPUで処理された演算 |
 |---|---|---|---|
