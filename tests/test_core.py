@@ -1,0 +1,89 @@
+import subprocess
+
+import numpy as np
+import pytest
+
+from skiai import db, media
+from skiai.metrics import frame_metrics
+from skiai.pose import KP
+from skiai.track import Tracker, main_track
+
+
+def box(x, y=100, h=80, s=0.9):
+    return [x, y, x + h / 2, y + h, s]
+
+
+def arr(*b):
+    return np.array(b, np.float32).reshape(-1, 5)
+
+
+def test_two_skiers_keep_identity_and_gap_is_bridged():
+    t = Tracker()
+    for f in range(60):
+        b = [box(100 + 6 * f), box(700 - 2 * f, 300, 40)]
+        t.update(f, arr(*(b[1:] if 20 <= f < 26 else b)))  # 1人目が6コマ隠れる
+    r = t.result()
+    assert len(r) == 2
+    assert len(r[0].frames) == 54 and r[0].frames[-1] == 59
+    assert main_track(r) is r[0]
+
+
+def test_low_score_continues_but_does_not_start_track():
+    t = Tracker()
+    t.update(0, arr(box(0, s=.9)))
+    for f in range(1, 20):
+        t.update(f, arr(box(f, s=.2), box(500, s=.2)))
+    assert [len(x.frames) for x in t.result()] == [20]
+
+
+def test_redetect_recovers_and_cut_splits():
+    t = Tracker()
+    for f in range(20):
+        t.update(f, arr(box(5 * f)) if f < 10 else arr(), lambda b, f=f: arr(box(5 * f)))
+    assert len(t.result()[0].frames) == 20
+    t.cut()
+    for f in range(20, 40):
+        t.update(f, arr(box(5 * f)))
+    assert len(t.result()) == 2
+
+
+def test_split_detection_does_not_create_second_person():
+    t = Tracker()
+    for f in range(40):
+        b = [box(3 * f)]
+        if 10 <= f < 25:  # 部分的に隠れ、1人が2つの枠になる
+            b.append([3 * f + 8, 110, 3 * f + 45, 178, .6])
+        t.update(f, arr(*b))
+    assert [len(x.frames) for x in t.result()] == [40]
+
+
+def test_metrics_known_pose_and_missing():
+    k = np.zeros((2, 26, 3), np.float32)
+    pts = {"neck": (100, 0), "left_hip": (50, 50), "right_hip": (50, 50), "left_knee": (0, 50), "right_knee": (25, 75),
+           "left_ankle": (0, 100), "right_ankle": (0, 100), "left_shoulder": (110, 0), "right_shoulder": (90, 0)}
+    for n, p in pts.items():
+        k[:, KP[n]] = [*p, 1]
+    k[1, KP["left_knee"], 2] = 0.1
+    m = frame_metrics(k)
+    assert m["lean"][0] == pytest.approx(45)
+    assert m["knee_left"][0] == pytest.approx(90)
+    assert m["knee_right"][0] == pytest.approx(180, abs=.1)
+    assert m["shoulder_tilt"][0] == pytest.approx(0)
+    assert np.isnan(m["knee_left"][1]) and not np.isnan(m["knee_right"][1])
+
+
+def test_clean_keeps_unknown_as_null_and_rejects_bad_values():
+    assert db.clean({"score": "75", "venue": " ", "event": "大回り"}) == {"score": 75, "venue": None, "event": "大回り"}
+    for bad in ({"score": "abc"}, {"score": 101}, {"event": "中回り"}, {"status": "done"}, {"venue": 3}):
+        with pytest.raises(ValueError):
+            db.clean(bad)
+
+
+def test_normalize_keeps_60fps_and_strips_audio(tmp_path):
+    src, dst = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    subprocess.run([media.ffmpeg(), "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=60:d=1", "-f", "lavfi",
+                    "-i", "sine=d=1", "-c:v", "libx264", str(src)], check=True)
+    m = media.normalize(src, dst)
+    assert (round(m["fps"]), m["frames"], m["width"]) == (60, 60, 640)
+    p = subprocess.run([media.ffmpeg(), "-i", str(dst)], capture_output=True, text=True)
+    assert "Audio:" not in p.stderr

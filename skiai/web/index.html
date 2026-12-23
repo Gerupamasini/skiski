@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>スキー検定AI</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>スキー検定AI</h1><p>動作解析（採点は学習データが集まり、検証に通るまで表示しません）</p></header>
+<main>
+  <aside>
+    <label class="drop" id="drop">動画を選ぶ、またはここにドロップ<small>複数可。MP4、MOVなど</small>
+      <input type="file" id="files" accept="video/*,.mts,.mkv" multiple></label>
+    <p id="msg" role="status"></p>
+    <input id="search" type="search" placeholder="名前、会場、種目で検索" aria-label="検索">
+    <ul id="list"></ul>
+  </aside>
+  <section id="detail" hidden>
+    <div class="stage"><video id="video" muted playsinline preload="auto"></video><canvas id="canvas"></canvas></div>
+    <div class="controls">
+      <button data-step="-10" aria-label="10コマ戻る">−10</button><button data-step="-1" aria-label="1コマ戻る">−1</button>
+      <button id="play">再生</button>
+      <button data-step="1" aria-label="1コマ進む">+1</button><button data-step="10" aria-label="10コマ進む">+10</button>
+      <select id="rate" aria-label="再生速度"><option value="1">等速</option><option value=".5">1/2</option><option value=".25">1/4</option><option value=".1">1/10</option></select>
+      <label><input type="checkbox" id="showPose" checked>骨格</label>
+      <label><input type="checkbox" id="showBox">検出した人物</label>
+      <span id="time"></span>
+      <a id="export" class="btn" download>骨格付きMP4を保存</a>
+    </div>
+    <input id="seek" type="range" min="0" value="0" aria-label="再生位置">
+    <div id="metrics"></div>
+    <canvas id="chart" height="150" aria-label="内傾角の推移"></canvas>
+    <p class="hint">角度はすべて画面上の見かけの値で、実際の3次元の角度ではありません。骨格の信頼度が低いコマは「—」です。違う人が選ばれたときは「検出した人物」を表示し、枠をクリックすると解析し直します。</p>
+    <form id="form"></form>
+  </section>
+  <section id="empty"><p>左から動画を登録すると、滑走者の追跡と骨格解析が始まります。採点用には、コース下部から滑走全体を1カットで撮った60fpsの動画が最適です。</p></section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
