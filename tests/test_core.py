@@ -6,7 +6,7 @@ import pytest
 from skiai import db, media
 from skiai.metrics import frame_metrics
 from skiai.pose import KP
-from skiai.track import Tracker, main_track
+from skiai.track import Tracker, main_track, pick_runs, same_person
 
 
 def box(x, y=100, h=80, s=0.9):
@@ -57,6 +57,25 @@ def test_split_detection_does_not_create_second_person():
     assert [len(x.frames) for x in t.result()] == [40]
 
 
+def trk(i, a, n, h=80, x=100):
+    return {"id": i, "frames": list(range(a, a + n)), "boxes": [box(x, h=h)] * n}
+
+
+def test_pick_runs_takes_each_skier_but_not_bystanders():
+    ts = [trk(1, 0, 600), trk(2, 50, 520, h=20), trk(3, 560, 600), trk(4, 1300, 100), trk(5, 1500, 600)]
+    # 2は1と同時に映る人、4は短すぎる。3は1と少し重なるだけなので採る
+    assert [t["id"] for t in pick_runs(ts, 60)] == [1, 3, 5]
+    assert [t["id"] for t in pick_runs(ts, 60, taken=[(1500, 2099)])] == [1, 3]
+    assert [t["id"] for t in pick_runs([trk(1, 0, 30), trk(2, 0, 30, h=20)], 60)] == [1]
+    assert pick_runs([], 60) == []
+
+
+def test_same_person_is_matched_by_position_not_id():
+    old = trk(1, 0, 100, x=100)
+    assert same_person(old, [trk(1, 0, 100, x=500), trk(9, 0, 100, x=103)])["id"] == 9
+    assert same_person(old, [trk(1, 0, 100, x=500), trk(2, 200, 100, x=100)]) is None
+
+
 def test_metrics_known_pose_and_missing():
     k = np.zeros((2, 26, 3), np.float32)
     pts = {"neck": (100, 0), "left_hip": (50, 50), "right_hip": (50, 50), "left_knee": (0, 50), "right_knee": (25, 75),
@@ -73,10 +92,11 @@ def test_metrics_known_pose_and_missing():
 
 
 def test_clean_keeps_unknown_as_null_and_rejects_bad_values():
-    assert db.clean({"score": "75", "venue": " ", "event": "大回り"}) == {"score": 75, "venue": None, "event": "大回り"}
-    for bad in ({"score": "abc"}, {"score": 101}, {"event": "中回り"}, {"status": "done"}, {"venue": 3}):
+    assert db.clean({"venue": " ", "exam": "クラウン"}) == {"venue": None, "exam": "クラウン"}
+    assert db.clean({"score": "75", "skier": " ", "event": "大回り"}, db.RUN_FIELDS) == {"score": 75, "skier": None, "event": "大回り"}
+    for bad in ({"score": "abc"}, {"score": 101}, {"event": "中回り"}, {"kind": "見学"}, {"status": "done"}, {"note": 3}):
         with pytest.raises(ValueError):
-            db.clean(bad)
+            db.clean(bad, db.RUN_FIELDS)
 
 
 def test_normalize_keeps_60fps_and_strips_audio(tmp_path):

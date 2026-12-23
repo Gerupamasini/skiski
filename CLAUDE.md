@@ -7,12 +7,12 @@
 - 検証結果を捏造しない。件数を添え、平均点モデルと必ず比べる。
 - 検証は検定会単位で分割する。得点テロップと音声をモデルに入力しない。
 - 不明な値はNULL/NaN。推定で埋めない。画面上の角度を実際の3次元角度と書かない。
-- YouTubeの自動ダウンロード機能を作らない。`rights` が空の動画を学習に使わない。
+- YouTubeの自動ダウンロード機能を作らない。`rights` が空の動画と、`kind` が「受験者」でない滑走を学習に使わない。
 - 動画、得点、個人名、教程の本文をコミットしない。
 - 有料サービスや外部送信は事前に確認する。
 
 ## 構成
-`skiai/`: media(FFmpeg) → detect → track → pose → metrics。pipelineが1本を処理し、jobsが順番に実行、serverがAPI、webが画面。
+`skiai/`: media(FFmpeg) → detect → track → pose → metrics。pipelineが1本を処理し、jobsが順番に実行、serverがAPI、webが画面。動画（videos）の中に滑走（runs）が複数あり、骨格は `data/videos/<id>/runs/` に滑走ごとに保存する。
 `scripts/`: check_env（環境確認）、eval_*（Ski2DPoseでの精度測定）。
 
 ## コマンド

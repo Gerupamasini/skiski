@@ -114,6 +114,54 @@ def main_track(tracks):
     return max(tracks, key=lambda t: sum((b[3] - b[1]) * b[4] for b in t.boxes))
 
 
+# 滑走とみなす最短の長さと、前後の滑走との重なりの上限(短い方に対する割合)。検定会の動画1本で決めた値。
+MIN_RUN_SEC = 8
+MAX_OVERLAP = 0.2
+
+
+def _weight(t):
+    return sum((b[3] - b[1]) * b[4] for b in t["boxes"])
+
+
+def _overlap(a, b):
+    """2つの区間(開始, 終了)の重なりの、短い方に対する割合。"""
+    n = min(a[1], b[1]) - max(a[0], b[0]) + 1
+    return max(n, 0) / (min(a[1] - a[0], b[1] - b[0]) + 1)
+
+
+def pick_runs(tracks, fps, taken=()):
+    """1本の動画に続けて映る滑走を選ぶ。大きく長く映った順に採り、同時に映る他の人は採らない。
+
+    tracks: {"id","frames","boxes"}の列。taken: 採用済みの区間。十分に長いものが1つもなければ主役1人だけを返す。
+    """
+    out, used = [], list(taken)
+    for t in sorted(tracks, key=_weight, reverse=True):
+        span = (t["frames"][0], t["frames"][-1])
+        if len(t["frames"]) >= MIN_RUN_SEC * fps and all(_overlap(span, u) <= MAX_OVERLAP for u in used):
+            out.append(t)
+            used.append(span)
+    if not used and tracks:
+        out = [max(tracks, key=_weight)]
+    return sorted(out, key=lambda t: t["frames"][0])
+
+
+def same_person(old, tracks, thr=0.5):
+    """追跡をやり直した後で、以前の軌跡と同じ人物の軌跡を枠の一致で探す。なければNone。"""
+    ref = dict(zip(old["frames"], old["boxes"]))
+    best, score = None, thr
+    for t in tracks:
+        pairs = [(ref[f], b) for f, b in zip(t["frames"], t["boxes"]) if f in ref]
+        if len(pairs) <= score * len(ref):
+            continue
+        a, b = (np.array([p[i][:4] for p in pairs], float) for i in (0, 1))
+        wh = np.clip(np.minimum(a[:, 2:], b[:, 2:]) - np.maximum(a[:, :2], b[:, :2]), 0, None).prod(1)
+        iou = wh / ((a[:, 2:] - a[:, :2]).prod(1) + (b[:, 2:] - b[:, :2]).prod(1) - wh + 1e-9)
+        r = (iou >= 0.5).sum() / len(ref)
+        if r > score:
+            best, score = t, r
+    return best
+
+
 class CutDetector:
     """色ヒストグラムの急変で場面転換を検出する。"""
 

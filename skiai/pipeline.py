@@ -1,5 +1,4 @@
-"""1本の動画の解析: 検出 → 追跡 → 対象者の骨格。"""
-import json
+"""1本の動画の解析: 検出 → 追跡 → 滑走ごとの骨格。"""
 from pathlib import Path
 
 import cv2
@@ -20,14 +19,19 @@ def _model(cls, name):
     return _cache[name]
 
 
-def read_frames(path):
+def read_frames(path, start=0, end=None):
+    """start〜end(両端を含む)のフレーム。コマのずれを避けるため、シークせずに読み飛ばす。"""
     cap = cv2.VideoCapture(str(path))
     try:
-        while True:
+        for _ in range(start):
+            if not cap.grab():
+                return
+        while end is None or start <= end:
             ok, img = cap.read()
             if not ok:
                 return
             yield img
+            start += 1
     finally:
         cap.release()
 
@@ -52,22 +56,51 @@ def track_video(path: Path, total: int, progress=lambda r: None):
             "tracks": [{"id": t.id, "frames": t.frames, "boxes": t.boxes} for t in tracks]}
 
 
-def pose_track(path: Path, track: dict, n_frames: int, progress=lambda r: None):
-    """選ばれた人物の骨格 (T,26,3)。映っていないフレームは信頼度0。"""
+def _thumb_frame(t, size):
+    """見本画像に使うコマ。画面端で切れていない中で最も大きく映ったコマ。"""
+    b = np.array(t["boxes"])
+    inside = (b[:, :2] > 2).all(1) & (b[:, 2] < size[0] - 2) & (b[:, 3] < size[1] - 2)
+    return t["frames"][int(np.argmax((b[:, 3] - b[:, 1]) * b[:, 4] * np.where(inside, 1, 0.1)))]
+
+
+def _crop(img, box, side=160):
+    x1, y1, x2, y2 = box[:4]
+    s = side / (max(x2 - x1, y2 - y1, 1) * 1.2)
+    M = np.array([[s, 0, side / 2 - s * (x1 + x2) / 2], [0, s, side / 2 - s * (y1 + y2) / 2]], np.float32)
+    return cv2.warpAffine(img, M, (side, side), flags=cv2.INTER_AREA)
+
+
+def pose_runs(path: Path, tracks: list, size, progress=lambda r: None):
+    """動画を1回だけ読み、各軌跡の (骨格(T,26,3), 見本画像) を返す。
+
+    骨格は軌跡の最初のコマから最後のコマまで。映っていないコマは信頼度0。
+    """
+    if not tracks:
+        return []
     pose = _model(PoseEstimator, config.POSE)
-    out = np.zeros((n_frames, 26, 3), np.float32)
-    boxes = dict(zip(track["frames"], track["boxes"]))
-    for i, img in enumerate(read_frames(path)):
-        if i in boxes and i < n_frames:
-            out[i] = pose(img, boxes[i])
-        progress((i + 1) / max(n_frames, 1))
-    return out
+    out = [np.zeros((t["frames"][-1] - t["frames"][0] + 1, 26, 3), np.float32) for t in tracks]
+    thumbs, at = [None] * len(tracks), [_thumb_frame(t, size) for t in tracks]
+    todo = {}
+    for j, t in enumerate(tracks):
+        for f, b in zip(t["frames"], t["boxes"]):
+            todo.setdefault(f, []).append((j, b))
+    first, last = min(todo), max(todo)
+    for i, img in enumerate(read_frames(path, first, last), first):
+        for j, b in todo.get(i, ()):
+            out[j][i - tracks[j]["frames"][0]] = pose(img, b)
+            if i == at[j]:
+                thumbs[j] = _crop(img, b)
+        progress((i - first + 1) / (last - first + 1))
+    return list(zip(out, thumbs))
 
 
-def save(folder: Path, tracking: dict, track_id, kpts):
-    (folder / "tracks.json").write_text(json.dumps(tracking), encoding="utf-8")
-    np.savez_compressed(folder / "pose.npz", kpts=kpts, track_id=track_id or 0,
-                        pose_model=config.POSE, detector=config.DETECTOR)
+def save_run(folder: Path, run_id: int, kpts, thumb):
+    folder.mkdir(parents=True, exist_ok=True)
+    if thumb is not None:  # cv2.imwriteは日本語を含むパスで失敗するため、自分で書き込む
+        (folder / f"{run_id}.jpg").write_bytes(cv2.imencode(".jpg", thumb)[1].tobytes())
+    tmp = folder / f"{run_id}.tmp.npz"
+    np.savez_compressed(tmp, kpts=kpts, pose_model=config.POSE, detector=config.DETECTOR)
+    tmp.replace(folder / f"{run_id}.npz")
 
 
 def draw(img, k, min_conf=MIN_CONF):
@@ -81,6 +114,6 @@ def draw(img, k, min_conf=MIN_CONF):
     return img
 
 
-def overlay_frames(path: Path, kpts):
-    for i, img in enumerate(read_frames(path)):
-        yield draw(img, kpts[i]) if i < len(kpts) else img
+def overlay_frames(path: Path, kpts, start=0):
+    for i, img in enumerate(read_frames(path, start, start + len(kpts) - 1)):
+        yield draw(img, kpts[i])

@@ -43,9 +43,45 @@ def _done(vid: int) -> dict:
     return v
 
 
+def _idle(vid: int) -> dict:
+    v = _video(vid)
+    if v["status"] in ("queued", "running"):
+        raise HTTPException(409, "解析中です。終わってから操作してください")
+    return v
+
+
+def _run(rid: int) -> dict:
+    if r := db.get_run(rid):
+        return r
+    raise HTTPException(404, "滑走が見つかりません")
+
+
+def _tracking(vid: int) -> dict:
+    return json.loads((jobs.folder(vid) / "tracks.json").read_text(encoding="utf-8"))
+
+
+def _free_track(vid: int, track_id: int) -> dict:
+    t = next((t for t in _tracking(vid)["tracks"] if t["id"] == track_id), None)
+    if t is None:
+        raise HTTPException(404, "選んだ人物が見つかりません")
+    if any(r["track_id"] == track_id for r in db.runs(vid)):
+        raise HTTPException(409, "この人物は別の滑走として登録済みです")
+    return jobs.span(t)
+
+
+def _pose(rid: int):
+    """滑走の情報と骨格。再解析で人物が見つからなかった滑走は、全コマ欠損にする。"""
+    r = _run(rid)
+    _done(r["video_id"])
+    if r["track_id"] is None:
+        return r, np.zeros((r["end"] - r["start"] + 1, 26, 3), np.float32), None
+    with np.load(jobs.folder(r["video_id"]) / "runs" / f"{rid}.npz") as z:
+        return r, z["kpts"], str(z["pose_model"])
+
+
 @app.get("/api/meta")
 def meta():
-    return {"events": db.EVENTS, "exams": db.EXAMS, "views": db.VIEWS, "rights": db.RIGHTS,
+    return {"events": db.EVENTS, "exams": db.EXAMS, "views": db.VIEWS, "rights": db.RIGHTS, "kinds": db.KINDS,
             "keypoints": KEYPOINTS, "skeleton": SKELETON, "min_conf": MIN_CONF}
 
 
@@ -105,34 +141,82 @@ def edit(vid: int, values: dict = Body()):
 
 @app.delete("/api/videos/{vid}")
 def delete(vid: int):
-    if _video(vid)["status"] in ("queued", "running"):
-        raise HTTPException(409, "解析中の動画は削除できません")
+    _idle(vid)
     shutil.rmtree(jobs.folder(vid), ignore_errors=True)
-    with db.connect() as c:
-        c.execute("DELETE FROM videos WHERE id=?", (vid,))
+    db.delete(vid)
     return {"ok": True}
 
 
 @app.post("/api/videos/{vid}/analyze")
-def analyze(vid: int, track_id: int | None = Body(None, embed=True)):
-    if _video(vid)["status"] in ("queued", "running"):
-        raise HTTPException(409, "すでに解析中です")
-    jobs.submit(vid, track_id)
+def analyze(vid: int):
+    """追跡からやり直す。滑走ごとの入力は、同じ人物に引き継ぐ。"""
+    _idle(vid)
+    jobs.submit(vid, retrack=True)
     return db.get(vid)
 
 
-@app.get("/api/videos/{vid}/pose")
-def pose(vid: int):
-    v, d = _done(vid), jobs.folder(vid)
-    with np.load(d / "pose.npz") as z:
-        k, model = z["kpts"], str(z["pose_model"])
-    tr = json.loads((d / "tracks.json").read_text(encoding="utf-8"))
+@app.get("/api/videos/{vid}/runs")
+def list_runs(vid: int):
+    _video(vid)
+    return db.runs(vid)
+
+
+@app.get("/api/videos/{vid}/tracks")
+def tracks(vid: int):
+    """検出した全員の枠。人物の選び直しと、滑走の追加に使う。"""
+    _done(vid)
+    tr = _tracking(vid)
+    return {"cuts": tr["cuts"], "tracks": [{**t, "boxes": np.round(t["boxes"], 1).tolist()} for t in tr["tracks"]]}
+
+
+@app.post("/api/videos/{vid}/runs")
+def add_run(vid: int, track_id: int = Body(embed=True)):
+    _done(vid)
+    db.save_runs(vid, [_free_track(vid, track_id)])
+    jobs.submit(vid)
+    return db.get(vid)
+
+
+@app.patch("/api/runs/{rid}")
+def edit_run(rid: int, values: dict = Body()):
+    _run(rid)
+    try:
+        values = db.clean(values, db.RUN_FIELDS)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    if values:
+        db.save_runs(_run(rid)["video_id"], [{"id": rid, **values}])
+    return db.get_run(rid)
+
+
+@app.post("/api/runs/{rid}/track")
+def change_track(rid: int, track_id: int = Body(embed=True)):
+    """滑走の人物を選び直し、その滑走の骨格だけを解析し直す。"""
+    vid = _run(rid)["video_id"]
+    _done(vid)
+    new = _free_track(vid, track_id)
+    for p in (jobs.folder(vid) / "runs").glob(f"{rid}.*"):  # 前の人物の骨格が残らないよう、先に消す
+        p.unlink()
+    db.save_runs(vid, [{"id": rid, **new}])
+    jobs.submit(vid)
+    return db.get(vid)
+
+
+@app.get("/api/runs/{rid}/pose")
+def pose(rid: int):
+    r, k, model = _pose(rid)
     return {
-        "fps": v["fps"], "model": model, "track_id": v["track_id"], "cuts": tr["cuts"],
-        "tracks": [{**t, "boxes": np.round(t["boxes"], 1).tolist()} for t in tr["tracks"]],
-        "kpts": np.round(k.astype(float), 2).tolist(),
+        "run": r, "model": model, "kpts": np.round(k.astype(float), 2).tolist(),
         "metrics": {n: [None if np.isnan(x) else round(float(x), 1) for x in s] for n, s in frame_metrics(k).items()},
     }
+
+
+@app.get("/api/runs/{rid}/thumb")
+def thumb(rid: int):
+    p = jobs.folder(_run(rid)["video_id"]) / "runs" / f"{rid}.jpg"
+    if not p.exists():
+        raise HTTPException(404, "見本画像がありません")
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/videos/{vid}/file")
@@ -144,20 +228,20 @@ def video_file(vid: int):
     return FileResponse(p, media_type="video/mp4")
 
 
-@app.get("/api/videos/{vid}/export")
-def export(vid: int):
-    v, d = _done(vid), jobs.folder(vid)
-    out = d / "overlay.mp4"
+@app.get("/api/runs/{rid}/export")
+def export(rid: int):
+    r, k, _ = _pose(rid)
+    v, d = db.get(r["video_id"]), jobs.folder(r["video_id"])
+    out = d / "runs" / f"{rid}.mp4"
     if not out.exists():
-        with np.load(d / "pose.npz") as z:
-            k = z["kpts"]
-        tmp = d / f"overlay.{uuid.uuid4().hex}.mp4"
+        tmp = d / "runs" / f"{rid}.{uuid.uuid4().hex}.mp4"
         try:
-            media.write_video(tmp, pipeline.overlay_frames(d / "proxy.mp4", k), v["fps"], (v["width"], v["height"]))
+            media.write_video(tmp, pipeline.overlay_frames(d / "proxy.mp4", k, r["start"]), v["fps"], (v["width"], v["height"]))
             tmp.replace(out)
         finally:
             tmp.unlink(missing_ok=True)
-    return FileResponse(out, media_type="video/mp4", filename=f"{Path(v['name']).stem}_骨格.mp4")
+    no = [x["id"] for x in db.runs(v["id"])].index(rid) + 1
+    return FileResponse(out, media_type="video/mp4", filename=f"{Path(v['name']).stem}_滑走{no}_骨格.mp4")
 
 
 app.mount("/", StaticFiles(directory=WEB, html=True))

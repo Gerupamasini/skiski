@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from skiai import config, media, pipeline, server
+from skiai import config, db, jobs, media, pipeline, server, track
 
 
 class FakeDetector:
@@ -52,28 +52,117 @@ def send(c, p):
 
 def test_full_flow(client, clip):
     v = send(client, clip).json()
-    assert v["name"] == "滑走.mp4" and v["score"] is None
+    assert v["name"] == "滑走.mp4" and v["rights"] is None
     v = wait(client, v["id"])
-    assert v["status"] == "done" and v["frames"] == 30 and v["coverage"] == 1
+    assert v["status"] == "done" and v["frames"] == 30 and v["n_runs"] == 1  # 短い動画では主役1人
     u = f"/api/videos/{v['id']}"
-    p = client.get(u + "/pose").json()
-    assert len(p["kpts"]) == 30 and len(p["tracks"]) == 2 and p["kpts"][0][0][0] == 20
+    r = client.get(u + "/runs").json()[0]
+    assert (r["start"], r["end"], r["coverage"], r["kind"]) == (0, 29, 1, None)
+    ru = f"/api/runs/{r['id']}"
+    p = client.get(ru + "/pose").json()
+    assert len(p["kpts"]) == 30 and p["kpts"][0][0][0] == 20
+    assert client.get(ru + "/thumb").content[:2] == b"\xff\xd8"
 
-    other = next(t["id"] for t in p["tracks"] if t["id"] != p["track_id"])
-    client.post(u + "/analyze", json={"track_id": other})
-    assert wait(client, v["id"])["track_id"] == other
-    assert client.get(u + "/pose").json()["kpts"][0][0][0] == 100
+    # 得点などは滑走に、会場などは動画に保存する
+    assert client.patch(ru, json={"score": "76", "event": "大回り", "kind": "受験者"}).json()["score"] == 76
+    assert client.patch(ru, json={"score": "x"}).status_code == 400
+    assert client.patch(ru, json={"track_id": 1}).status_code == 400
+    assert client.patch(u, json={"score": "76"}).status_code == 400
+    assert client.get(u).json()["ready"] == 0  # 根拠が空なら学習に使わない
+    assert client.patch(u, json={"rights": "自分で撮影"}).json()["ready"] == 1
 
-    assert client.patch(u, json={"score": "76", "event": "大回り"}).json()["score"] == 76
-    assert client.patch(u, json={"score": "x"}).status_code == 400
-    assert client.patch(u, json={"status": "done"}).status_code == 400
-    r = client.get(u + "/export")
-    assert r.status_code == 200 and b"ftyp" in r.content[:16]
+    # 人物の選び直し。骨格と出力は新しい人物のものになり、入力は残る
+    assert client.get(ru + "/export").status_code == 200
+    tr = client.get(u + "/tracks").json()["tracks"]
+    other = next(t["id"] for t in tr if t["id"] != r["track_id"])
+    assert client.post(ru + "/track", json={"track_id": other}).status_code == 200
+    wait(client, v["id"])
+    assert not (jobs.folder(v["id"]) / "runs" / f"{r['id']}.mp4").exists()
+    p = client.get(ru + "/pose").json()
+    assert p["run"]["track_id"] == other and p["run"]["score"] == 76 and p["kpts"][0][0][0] == 100
+    e = client.get(ru + "/export")
+    assert e.status_code == 200 and b"ftyp" in e.content[:16]
     assert client.get(u + "/file", headers={"Range": "bytes=0-9"}).status_code == 206
+
+    # 滑走の追加。登録済みの人物は二重に追加できない
+    assert client.post(u + "/runs", json={"track_id": other}).status_code == 409
+    assert client.post(u + "/runs", json={"track_id": 999}).status_code == 404
+    assert client.post(u + "/runs", json={"track_id": r["track_id"]}).status_code == 200
+    assert wait(client, v["id"])["n_runs"] == 2
+
+    # 追跡からやり直しても、選び直した人物と得点の組み合わせは変わらない
+    assert client.post(u + "/analyze").status_code == 200
+    assert wait(client, v["id"])["status"] == "done"
+    rs = {x["id"]: x for x in client.get(u + "/runs").json()}
+    assert len(rs) == 2 and rs[r["id"]]["score"] == 76
+    assert client.get(ru + "/pose").json()["kpts"][0][0][0] == 100
 
     assert send(client, clip).status_code == 409  # 重複
     assert client.delete(u).status_code == 200
-    assert client.get(u).status_code == 404
+    assert client.get(u).status_code == 404 and client.get(ru).status_code == 404 and db.runs(v["id"]) == []
+
+
+class TwoRuns(FakeDetector):
+    """前半は左、後半は右に別の人が映る。"""
+    n = 0
+
+    def __call__(self, img, conf=.1):
+        TwoRuns.n += 1
+        x = 20 if TwoRuns.n <= 15 else 200
+        return np.array([[x, 20, x + 40, 100, .9]], np.float32)
+
+    def in_roi(self, img, roi, conf=.1): return np.zeros((0, 5), np.float32)
+
+
+@pytest.fixture
+def two_runs(monkeypatch):
+    TwoRuns.n = 0
+    monkeypatch.setattr(pipeline, "PersonDetector", TwoRuns)
+    monkeypatch.setattr(track, "MIN_RUN_SEC", .4)
+
+
+def test_consecutive_runs_are_all_recorded(client, clip, two_runs):
+    v = wait(client, send(client, clip).json()["id"])
+    assert v["status"] == "done", v["error"]
+    rs = client.get(f"/api/videos/{v['id']}/runs").json()
+    assert [(r["start"], r["end"]) for r in rs] == [(0, 14), (15, 29)]
+    ks = [client.get(f"/api/runs/{r['id']}/pose").json()["kpts"] for r in rs]
+    assert [(len(k), k[0][0][0], k[-1][0][0]) for k in ks] == [(15, 20, 20), (15, 200, 200)]
+    out = jobs.folder(v["id"]) / "runs" / f"{rs[1]['id']}.mp4"
+    assert client.get(f"/api/runs/{rs[1]['id']}/export").status_code == 200 and media.info(out)["frames"] == 15
+
+
+def test_inputs_survive_when_person_is_lost(client, clip, two_runs):
+    v = wait(client, send(client, clip).json()["id"])
+    a, b = client.get(f"/api/videos/{v['id']}/runs").json()
+    client.patch(f"/api/runs/{b['id']}", json={"score": 80})
+    TwoRuns.n = -100  # 再解析では左の人しか検出されない
+    client.post(f"/api/videos/{v['id']}/analyze")
+    assert wait(client, v["id"])["status"] == "done"
+    rs = {r["id"]: r for r in client.get(f"/api/videos/{v['id']}/runs").json()}
+    assert rs[a["id"]]["end"] == 29
+    assert rs[b["id"]]["score"] == 80 and rs[b["id"]]["track_id"] is None
+    m = client.get(f"/api/runs/{b['id']}/pose").json()["metrics"]
+    assert set(m["lean"]) == {None}
+
+
+def test_old_database_is_upgraded(client, clip):
+    """1本1人だった旧版の入力を、同じ人物の滑走へ移す。"""
+    v = wait(client, send(client, clip).json()["id"])
+    d = jobs.folder(v["id"])
+    with db.connect() as c:
+        c.execute("DELETE FROM runs")
+        for k in ("track_id INTEGER", "coverage REAL", "event TEXT", "score INTEGER"):
+            c.execute(f"ALTER TABLE videos ADD COLUMN {k}")
+        c.execute("UPDATE videos SET track_id=1, score=77, event='大回り', note='動画のメモ'")
+    (d / "pose.npz").write_bytes(b"old")
+    for p in (d / "runs").glob("*"):
+        p.unlink()
+    jobs.start()  # 起動時の処理
+    assert wait(client, v["id"])["n_runs"] == 1
+    r = client.get(f"/api/videos/{v['id']}/runs").json()[0]
+    assert (r["track_id"], r["score"], r["event"], r["note"], r["kind"]) == (1, 77, "大回り", None, None)
+    assert not (d / "pose.npz").exists()
 
 
 def test_rejects_non_video(client, tmp_path):

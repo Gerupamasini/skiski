@@ -29,9 +29,13 @@
       <a id="export" class="btn" download>骨格付きMP4を保存</a>
     </div>
     <input id="seek" type="range" min="0" value="0" aria-label="再生位置">
+    <div class="runhead"><h2>滑走の一覧</h2><span id="summary"></span><button id="whole" type="button">動画全体を見る</button></div>
+    <div class="runs"><table><thead><tr><th>滑走</th><th>時間</th><th>区分</th><th>種目</th><th>得点</th><th>検定員1</th><th>検定員2</th><th>検定員3</th><th>滑走者ID</th><th>メモ</th></tr></thead><tbody id="runs"></tbody></table></div>
+    <p class="hint">入力はその場で保存されます。学習に使うのは区分が「受験者」の滑走だけです。前走、同じ滑りの再掲、滑走以外は区分で分けてください。同じ人が複数回滑っている場合は、滑走者IDを同じにしてください（例: ビブ4）。</p>
     <div id="metrics"></div>
     <canvas id="chart" height="150" aria-label="内傾角の推移"></canvas>
-    <p class="hint">角度はすべて画面上の見かけの値で、実際の3次元の角度ではありません。骨格の信頼度が低いコマは「—」です。違う人が選ばれたときは「検出した人物」を表示し、枠をクリックすると解析し直します。</p>
+    <p class="hint">角度はすべて画面上の見かけの値で、実際の3次元の角度ではありません。骨格の信頼度が低いコマは「—」です。違う人が選ばれたときは「検出した人物」を表示し、正しい人の枠をクリックします。滑走が一覧に足りないときは「動画全体を見る」で枠をクリックすると追加できます。</p>
+    <h2>動画全体の情報</h2>
     <form id="form"></form>
   </section>
   <section id="empty"><p>左から動画を登録すると、滑走者の追跡と骨格解析が始まります。採点用には、コース下部から滑走全体を1カットで撮った60fpsの動画が最適です。</p></section>
