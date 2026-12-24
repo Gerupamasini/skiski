@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from . import config
 
 EVENTS = ("大回り", "小回り", "不整地小回り", "総合滑降")
-EXAMS = ("テクニカル", "クラウン", "その他")
+EXAMS = ("1級", "テクニカル", "クラウン", "その他")
 VIEWS = ("コース下部から固定", "追い撮り", "横・その他")
 # 学習に使う根拠。未確認(NULL)の動画は学習対象にしない。
 RIGHTS = ("自分で撮影", "権利者の許諾あり", "CCライセンス")

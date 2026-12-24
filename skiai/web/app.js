@@ -8,6 +8,7 @@ const FIELDS = [['venue', '会場'], ['session', '検定会名'], ['date', '開�
   ['view', '撮影方法', 'views'], ['rights', '学習に使える根拠', 'rights'], ['source', '出典（URLなど）'], ['note', 'メモ']];
 // frameは常に動画全体でのコマ番号。runがnullのときは動画全体を表示する
 let meta, videos = [], current = null, runs = [], tracks = [], run = null, pose = null, frame = 0;
+let scores = []; // 画面から読み取った得点の候補。確認して入れるまで保存しない
 
 async function api(url, opt) {
   const r = await fetch(url, opt);
@@ -53,9 +54,10 @@ async function refresh() {
 
 async function open(id, runId) {
   const v = videos.find(x => x.id === id);
-  current = v; run = pose = null; runs = []; tracks = []; frame = 0; video.pause();
+  current = v; run = pose = null; runs = []; tracks = []; scores = []; frame = 0; video.pause();
   $('#empty').hidden = true; $('#detail').hidden = false;
-  renderList(); renderForm(); renderRuns();
+  renderList(); renderForm(); renderRuns(); renderScores();
+  $('#read').hidden = !meta.ocr || v.status !== 'done';
   if (v.status !== 'done') { video.removeAttribute('src'); video.load(); draw(); return; }
   video.src = `/api/videos/${id}/file`;
   const [r, t] = await Promise.all([api(`/api/videos/${id}/runs`), api(`/api/videos/${id}/tracks`)]);
@@ -114,7 +116,7 @@ function renderRuns() {
       i.onchange = async () => {
         try {
           if (!i.checkValidity()) throw new Error(`${name}は0〜100の整数で入力してください`);
-          Object.assign(r, await api(`/api/runs/${r.id}`, json('PATCH', {[k]: i.value}))); say(`滑走${n + 1}の${name}を保存しました`); mark();
+          Object.assign(r, await api(`/api/runs/${r.id}`, json('PATCH', {[k]: i.value}))); say(`滑走${n + 1}の${name}を保存しました`); mark(); renderScores();
           await refresh();
         } catch (e) { i.value = r[k] ?? ''; say(e.message, true); }
       };
@@ -124,6 +126,47 @@ function renderRuns() {
     mark(); return tr;
   }));
   renderSummary();
+}
+async function readScores() {
+  const id = current.id, b = $('#read');
+  b.disabled = true; say('画面の得点を読み取っています。10分の動画で10秒ほどかかります');
+  try {
+    const s = await api(`/api/videos/${id}/scores`, json('POST', {}));
+    if (current?.id !== id) return;
+    scores = s; renderScores();
+    say(scores.some(x => x.found.length) ? '読み取りました。一覧で確認してください' : '得点の表示が見つかりませんでした。手で入力してください', !scores.some(x => x.found.length));
+  } catch (e) { say(e.message, true); } finally { b.disabled = false; }
+}
+async function putScore(x) {
+  const r = runs.find(r => r.id === x.run);
+  Object.assign(r, await api(`/api/runs/${r.id}`, json('PATCH', {score: x.score})));
+  $(`#runs tr[data-id="${r.id}"] [name=score]`).value = r.score;
+}
+function renderScores() {
+  const rows = scores.map(x => ({x, r: runs.find(r => r.id === x.run)})).filter(o => o.r);
+  const state = ({x, r}) => x.score == null ? 'none' : r.score == null ? 'new' : r.score === x.score ? 'same' : 'diff';
+  const by = s => rows.filter(o => state(o) === s), blank = by('new');
+  $('#scores').hidden = !rows.length;
+  $('#scoreNote').textContent = `入力と違う${by('diff').length}、未入力${blank.length}、読めない${by('none').length}、入力と同じ${by('same').length}`;
+  $('#fill').hidden = !blank.length; $('#fill').textContent = `未入力の${blank.length}件に入れる`;
+  $('#fill').onclick = () => act(async () => { try { for (const o of blank) await putScore(o.x); } finally { renderScores(); } }, `${blank.length}件の得点を入れました`);
+  $('#scoreList').replaceChildren(...['diff', 'none', 'new', 'same'].flatMap(s => by(s).map(({x, r}) => { // 確認が必要なものから並べる
+    const li = el('li', null, s), no = runs.indexOf(r) + 1, text = {
+      diff: `入力は${r.score}、画面は${x.score}`, new: `画面は${x.score}（未入力）`, same: `${r.score}で一致`,
+      none: x.found.length ? `値が割れました（${x.found.join('、')}）` : '読めませんでした'}[s];
+    li.append(el('b', `滑走${no}`));
+    if (x.image) {
+      const b = el('button', null, 'shot'), i = el('img'); i.src = x.image; i.alt = `滑走${no}の画面の得点表示`; b.type = 'button'; b.append(i);
+      b.onclick = () => { openRun(r).catch(e => say(e.message, true)); seek(x.frame); }; li.append(b);
+    }
+    li.append(el('span', text));
+    if (x.votes) li.append(el('small', `${x.frames}コマ中${x.votes}コマ`));
+    if (s === 'diff' || s === 'new') {
+      const b = el('button', `${x.score}を入れる`); b.type = 'button';
+      b.onclick = () => act(async () => { await putScore(x); renderScores(); }, `滑走${no}の得点を${x.score}にしました`); li.append(b);
+    }
+    return li;
+  })));
 }
 function renderSummary() {
   const n = runs.filter(r => r.kind === '受験者').length, u = runs.filter(r => r.kind == null).length;
@@ -205,6 +248,8 @@ $('#play').onclick = () => {
   if (run && frame >= run.end) seek(run.start);
   video.play();
 };
+$('#read').onclick = readScores;
+$('#closeScores').onclick = () => { scores = []; renderScores(); };
 $('#whole').onclick = () => openRun(null);
 $('#rate').onchange = e => { video.playbackRate = +e.target.value; };
 $('#seek').oninput = e => seek(+e.target.value);

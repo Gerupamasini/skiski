@@ -12,7 +12,7 @@
 - 有料サービスや外部送信は事前に確認する。
 
 ## 構成
-`skiai/`: media(FFmpeg) → detect → track → pose → metrics。pipelineが1本を処理し、jobsが順番に実行、serverがAPI、webが画面。動画（videos）の中に滑走（runs）が複数あり、骨格は `data/videos/<id>/runs/` に滑走ごとに保存する。
+`skiai/`: media(FFmpeg) → detect → track → pose → metrics。pipelineが1本を処理し、jobsが順番に実行、serverがAPI、webが画面。ocrは画面の得点表示を読み、入力の候補だけを返す。動画（videos）の中に滑走（runs）が複数あり、骨格は `data/videos/<id>/runs/` に滑走ごとに保存する。
 `scripts/`: check_env（環境確認）、eval_*（Ski2DPoseでの精度測定）。
 
 ## コマンド

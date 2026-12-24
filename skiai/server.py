@@ -12,7 +12,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, jobs, media, pipeline
+from . import config, db, jobs, media, ocr, pipeline
 from .metrics import MIN_CONF, frame_metrics
 from .pose import KEYPOINTS, SKELETON
 
@@ -82,7 +82,7 @@ def _pose(rid: int):
 @app.get("/api/meta")
 def meta():
     return {"events": db.EVENTS, "exams": db.EXAMS, "views": db.VIEWS, "rights": db.RIGHTS, "kinds": db.KINDS,
-            "keypoints": KEYPOINTS, "skeleton": SKELETON, "min_conf": MIN_CONF}
+            "keypoints": KEYPOINTS, "skeleton": SKELETON, "min_conf": MIN_CONF, "ocr": ocr.available()}
 
 
 @app.get("/api/videos")
@@ -175,6 +175,16 @@ def add_run(vid: int, track_id: int = Body(embed=True)):
     db.save_runs(vid, [_free_track(vid, track_id)])
     jobs.submit(vid)
     return db.get(vid)
+
+
+@app.post("/api/videos/{vid}/scores")
+def read_scores(vid: int):
+    """画面に表示された得点を読み、候補として返す。保存はしない。前走など得点を使わない滑走は読まない。"""
+    _done(vid)
+    try:
+        return ocr.read_scores(jobs.folder(vid) / "proxy.mp4", [r for r in db.runs(vid) if r["kind"] in (None, "受験者")])
+    except ocr.OcrError as e:
+        raise HTTPException(503, str(e)) from None
 
 
 @app.patch("/api/runs/{rid}")

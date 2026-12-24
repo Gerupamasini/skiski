@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from skiai import config, db, jobs, media, pipeline, server, track
+from skiai import config, db, jobs, media, ocr, pipeline, server, track
 
 
 class FakeDetector:
@@ -165,6 +165,29 @@ def test_old_database_is_upgraded(client, clip):
     assert not (d / "pose.npz").exists()
 
 
+def test_scores_are_suggested_but_not_saved(client, clip, two_runs, monkeypatch):
+    v = wait(client, send(client, clip).json()["id"])
+    u = f"/api/videos/{v['id']}"
+    a, b = client.get(u + "/runs").json()
+    client.patch(f"/api/runs/{a['id']}", json={"score": 80})
+    box, n = (200, 150, 60, 14), len(ocr.AT)
+    # 1人目は読めないコマが混ざる。2人目は値が半々に割れる
+    texts = ["83point"] * (n - 1) + [""] + ["79点"] * (n // 2) + ["78点"] * (n - n // 2)
+    monkeypatch.setattr(ocr, "read_lines", lambda images: [[(t, box)] for t in texts[:len(images)]])
+    x, y = client.post(u + "/scores").json()
+    assert (x["run"], x["score"], x["votes"], x["frames"]) == (a["id"], 83, n - 1, n)
+    assert a["start"] <= x["frame"] <= a["end"] and x["image"].startswith("data:image/jpeg;base64,")
+    assert (y["run"], y["score"], y["found"]) == (b["id"], None, [78, 79])
+    assert [r["score"] for r in client.get(u + "/runs").json()] == [80, None]  # 確認するまで保存しない
+
+    client.patch(f"/api/runs/{a['id']}", json={"kind": "前走"})
+    assert [r["run"] for r in client.post(u + "/scores").json()] == [b["id"]]
+
+    def broken(_): raise ocr.OcrError("使えません")
+    monkeypatch.setattr(ocr, "read_lines", broken)
+    assert client.post(u + "/scores").status_code == 503
+
+
 def test_rejects_non_video(client, tmp_path):
     (tmp_path / "a.txt").write_text("x")
     (tmp_path / "b.mp4").write_text("not a video")
@@ -181,12 +204,12 @@ def test_exam_moves_from_video_to_each_run(tmp_path, monkeypatch):
         c.execute("INSERT INTO videos(id, name, sha256, exam) VALUES(1,'a','a','クラウン'),(2,'b','b',NULL)")
         c.execute("INSERT INTO runs(video_id, start, end, score) VALUES(1,0,9,80),(1,10,19,NULL),(2,0,9,NULL)")
     assert [(r["exam"], r["score"]) for r in db.runs(1)] == [("クラウン", 80), ("クラウン", None)]
-    db.save_runs(1, [{"id": 1, "exam": "テクニカル"}])
-    assert [r["exam"] for r in db.runs(1) + db.runs(2)] == ["テクニカル", "クラウン", None]  # 移行は1回だけ
+    db.save_runs(1, [{"id": 1, "exam": "1級"}])
+    assert [r["exam"] for r in db.runs(1) + db.runs(2)] == ["1級", "クラウン", None]  # 移行は1回だけ
 
 
 def test_browser_always_checks_for_new_screen(client):
-    for p in ("/", "/app.js?v=2", "/style.css?v=2"):
+    for p in ("/", "/app.js?v=3", "/style.css?v=3"):
         r = client.get(p)
         assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
         r = client.get(p, headers={"If-None-Match": r.headers["etag"]})
